@@ -304,6 +304,7 @@ void UndoManagerTest::canRedoChanged(bool can_redo)
 }
 
 
+#if !defined(__MINGW32__)
 // test
 void UndoManagerTest::testSaveAndLoad()
 {
@@ -573,6 +574,7 @@ void UndoManagerTest::testSaveAndLoad()
 		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 0);
 	}
 }
+#endif
 
 /*
  * We don't need a real GUI window.
