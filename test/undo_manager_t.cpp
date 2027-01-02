@@ -314,145 +314,264 @@ void UndoManagerTest::testSaveAndLoad()
 	});
 	
 	Map map;
-	map.undoManager().setUndoRedoLimit(3);
 	
 	auto point_symbol = new PointSymbol();
 	point_symbol->setRotatable(true);
 	map.addSymbol(point_symbol, 0);
 	
-	auto addObject = [&point_symbol](Map* map, double rotation)
+	// tracking individual object via marker properties
+	constexpr double OBJECT_1 = 1.0;
+	constexpr double OBJECT_2 = 2.0;
+	constexpr double OBJECT_3 = 3.0;
+	auto existsObject = [](Map const& map, double marker) { 
+		return map.existsObject([marker](auto const* o) {
+			return qFuzzyCompare(o->getRotation(), marker);
+		});
+	};
+	auto addObject = [&point_symbol, &existsObject](Map& map, double marker)
 	{
+		QVERIFY(!existsObject(map, marker));
 		auto object = new PointObject(point_symbol);
-		object->setRotation(rotation);
-		auto undo_step = new DeleteObjectsUndoStep(map);
-		map->addObject(object);
-		undo_step->addObject(map->getCurrentPart()->findObjectIndex(object));
-		map->push(undo_step);
+		object->setRotation(marker);
+		auto undo_step = new DeleteObjectsUndoStep(&map);
+		map.addObject(object);
+		undo_step->addObject(map.getCurrentPart()->findObjectIndex(object));
+		map.push(undo_step);
 	};
 	
-	for(double rotation : {1.0, 2.0, 3.0})
-	{
-		addObject(&map, rotation);
-	}
-	QCOMPARE(map.getNumObjects(), 3);
-	auto existsObject = [](const Map* map, double rotation) { 
-		return map->existsObject([rotation](auto const* o) {
-			return qFuzzyCompare(o->getRotation(), rotation);
-		});
-	};
-	QVERIFY(existsObject(&map, 1.0));
-	auto existsAllObjects = [&existsObject](const Map* map, std::initializer_list<double> members) {
-		return std::all_of(begin(members), end(members), [&existsObject, map](auto& member) {
-			return existsObject(map, member);
-		});
-	};
-	QVERIFY(existsAllObjects(&map, {1.0, 2.0, 3.0}));
+	// original map: undo manager of size 2
+	map.undoManager().clear();
+	map.undoManager().setUndoRedoLimit(2);
+	QCOMPARE(map.undoManager().undoRedoLimit(), 2);
+	
+	// two objects, single undo/redo
+	addObject(map, OBJECT_1);
+	addObject(map, OBJECT_2);
+	QCOMPARE(map.getNumObjects(), 2);
+	QVERIFY(existsObject(map, OBJECT_1));
+	QVERIFY(existsObject(map, OBJECT_2));
 	QVERIFY(map.undoManager().canUndo());
 	QVERIFY(!map.undoManager().canRedo());
-	QCOMPARE(map.undoManager().undoStepCount(), 3);
+	QCOMPARE(map.undoManager().undoStepCount(), 2);
+	QCOMPARE(map.undoManager().redoStepCount(), 0);
 	
-	map.undoManager().undo();
-	QCOMPARE(map.getNumObjects(), 2);
+	QVERIFY(map.undoManager().undo());
+	QCOMPARE(map.getNumObjects(), 1);
+	QVERIFY(existsObject(map, OBJECT_1));
+	QVERIFY(!existsObject(map, OBJECT_2));
 	QVERIFY(map.undoManager().canUndo());
 	QVERIFY(map.undoManager().canRedo());
-	QCOMPARE(map.undoManager().undoStepCount(), 2);
+	QCOMPARE(map.undoManager().undoStepCount(), 1);
 	QCOMPARE(map.undoManager().redoStepCount(), 1);
 	
-	map.undoManager().redo();
-	QCOMPARE(map.getNumObjects(), 3);
+	QVERIFY(map.undoManager().redo());
+	QCOMPARE(map.getNumObjects(), 2);
+	QVERIFY(existsObject(map, OBJECT_1));
+	QVERIFY(existsObject(map, OBJECT_2));
 	QVERIFY(map.undoManager().canUndo());
 	QVERIFY(!map.undoManager().canRedo());
-	QCOMPARE(map.undoManager().undoStepCount(), 3);
+	QCOMPARE(map.undoManager().undoStepCount(), 2);
+	QCOMPARE(map.undoManager().redoStepCount(), 0);
 	
-	// add another object, causing the oldest undo step to be deleted
-	addObject(&map, 4.0);
+	// three objects, maximum undo/redo
+	addObject(map, OBJECT_3);
+	QCOMPARE(map.getNumObjects(), 3);
+	QVERIFY(existsObject(map, OBJECT_1));
+	QVERIFY(existsObject(map, OBJECT_2));
+	QVERIFY(existsObject(map, OBJECT_3));
+	QVERIFY(map.undoManager().canUndo());
+	QVERIFY(!map.undoManager().canRedo());
+	QCOMPARE(map.undoManager().undoStepCount(), 2);
+	QCOMPARE(map.undoManager().redoStepCount(), 0);
+	
 	while (map.undoManager().canUndo())
-	{
 		map.undoManager().undo();
-	}
 	QCOMPARE(map.getNumObjects(), 1);
-	QVERIFY(existsAllObjects(&map, {1.0}));
+	QVERIFY(existsObject(map, OBJECT_1));
+	QVERIFY(!existsObject(map, OBJECT_2));
+	QVERIFY(!existsObject(map, OBJECT_3));
+	QVERIFY(!map.undoManager().canUndo());
+	QVERIFY(map.undoManager().canRedo());
+	QCOMPARE(map.undoManager().undoStepCount(), 0);
+	QCOMPARE(map.undoManager().redoStepCount(), 2);
+	
 	while (map.undoManager().canRedo())
-	{
 		map.undoManager().redo();
-	}
-	QCOMPARE(map.getNumObjects(), 4);
-	QVERIFY(existsAllObjects(&map, {1.0, 2.0, 3.0, 4.0}));
+	QCOMPARE(map.getNumObjects(), 3);
+	QVERIFY(existsObject(map, OBJECT_1));
+	QVERIFY(existsObject(map, OBJECT_2));
+	QVERIFY(existsObject(map, OBJECT_3));
+	QVERIFY(map.undoManager().canUndo());
+	QVERIFY(!map.undoManager().canRedo());
+	QCOMPARE(map.undoManager().undoStepCount(), 2);
+	QCOMPARE(map.undoManager().redoStepCount(), 0);
 	
-	// Normal save and load cycle with 3 undo steps and 0 redo steps
-	Map reloaded_map;
-	reloaded_map.undoManager().setUndoRedoLimit(3);
-	
-	QVERIFY(saveAndLoadMap(map, reloaded_map));
-	QCOMPARE(reloaded_map.getNumObjects(), 4);
-	QVERIFY(existsAllObjects(&reloaded_map, {1.0, 2.0, 3.0, 4.0}));
-	QVERIFY(reloaded_map.undoManager().canUndo());
-	QVERIFY(!reloaded_map.undoManager().canRedo());
-	QCOMPARE(reloaded_map.undoManager().undoStepCount(), 3);
-	
-	while (reloaded_map.undoManager().canUndo())
 	{
-		reloaded_map.undoManager().undo();
+		// 2 undo steps
+		// save and load cycle with same configuration
+		QCOMPARE(map.undoManager().undoRedoLimit(), 2);
+		Map reloaded_map;
+		reloaded_map.undoManager().setUndoRedoLimit(2);
+		QCOMPARE(reloaded_map.undoManager().undoRedoLimit(), 2);
+		
+		QVERIFY(saveAndLoadMap(map, reloaded_map));
+		QCOMPARE(reloaded_map.getNumObjects(), 3);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(reloaded_map.undoManager().canUndo());
+		QVERIFY(!reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 2);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 0);
+		
+		QVERIFY(reloaded_map.undoManager().undo());
+		QCOMPARE(reloaded_map.getNumObjects(), 2);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(reloaded_map.undoManager().canUndo());
+		QVERIFY(reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 1);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 1);
+		
+		QVERIFY(reloaded_map.undoManager().undo());
+		QCOMPARE(reloaded_map.getNumObjects(), 1);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(!reloaded_map.undoManager().canUndo());
+		QVERIFY(reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 0);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 2);
 	}
-	QCOMPARE(reloaded_map.getNumObjects(), 1);
-	QVERIFY(existsAllObjects(&reloaded_map, {1.0}));
 	
-	// Save and load cycle with 3 undo steps and 0 redo steps
-	// where number of undo steps in loaded map is larger than max. undo/redo steps,
-	// thus reducing the number of stored undo steps
-	Map reloaded_map2;
-	reloaded_map2.undoManager().setUndoRedoLimit(2);
-	QVERIFY(saveAndLoadMap(map, reloaded_map2));
-	QCOMPARE(reloaded_map2.getNumObjects(), 4);
-	QVERIFY(existsAllObjects(&reloaded_map2, {1.0, 2.0, 3.0, 4.0}));
-	QVERIFY(reloaded_map2.undoManager().canUndo());
-	QVERIFY(!reloaded_map2.undoManager().canRedo());
-	QCOMPARE(reloaded_map2.undoManager().undoStepCount(), 2);
+	{
+		// save and load cycle from map with 2 undo steps
+		// into map with undo manager of size 1
+		QCOMPARE(map.undoManager().undoRedoLimit(), 2);
+		Map reloaded_map;
+		reloaded_map.undoManager().setUndoRedoLimit(1);
+		QCOMPARE(reloaded_map.undoManager().undoRedoLimit(), 1);
+		
+		QVERIFY(saveAndLoadMap(map, reloaded_map));
+		QCOMPARE(reloaded_map.getNumObjects(), 3);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(reloaded_map.undoManager().canUndo());
+		QVERIFY(!reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 1);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 0);
+		
+		QVERIFY(reloaded_map.undoManager().undo());
+		QCOMPARE(reloaded_map.getNumObjects(), 2);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(!reloaded_map.undoManager().canUndo());
+		QVERIFY(reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 0);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 1);
+		
+		QVERIFY(!reloaded_map.undoManager().undo());
+		QCOMPARE(reloaded_map.getNumObjects(), 2);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(!reloaded_map.undoManager().canUndo());
+		QVERIFY(reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 0);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 1);
+	}
 	
-	reloaded_map2.undoManager().undo();
-	QVERIFY(existsAllObjects(&reloaded_map2, {1.0, 2.0, 3.0}));
-	reloaded_map2.undoManager().undo();
-	QCOMPARE(reloaded_map2.getNumObjects(), 2);
-	QVERIFY(existsAllObjects(&reloaded_map2, {1.0, 2.0}));
-	
-	// now create source map with 0 undo steps and 3 redo steps
 	while (map.undoManager().canUndo())
-	{
 		map.undoManager().undo();
-	}
 	QCOMPARE(map.getNumObjects(), 1);
+	QVERIFY(existsObject(map, OBJECT_1));
+	QVERIFY(!existsObject(map, OBJECT_2));
+	QVERIFY(!existsObject(map, OBJECT_3));
+	QVERIFY(!map.undoManager().canUndo());
+	QVERIFY(map.undoManager().canRedo());
+	QCOMPARE(map.undoManager().undoStepCount(), 0);
+	QCOMPARE(map.undoManager().redoStepCount(), 2);
 	
-	// Normal save and load cycle with 0 undo steps and 3 redo steps
-	Map reloaded_map3;
-	reloaded_map3.undoManager().setUndoRedoLimit(3);
-	QVERIFY(saveAndLoadMap(map, reloaded_map3));
-	QCOMPARE(reloaded_map3.getNumObjects(), 1);
-	QVERIFY(existsAllObjects(&reloaded_map3, {1.0}));
-	QVERIFY(!reloaded_map3.undoManager().canUndo());
-	QVERIFY(reloaded_map3.undoManager().canRedo());
-	QCOMPARE(reloaded_map3.undoManager().redoStepCount(), 3);
-	reloaded_map3.undoManager().redo();
-	QVERIFY(existsAllObjects(&reloaded_map3, {1.0, 2.0}));
-	reloaded_map3.undoManager().redo();
-	QVERIFY(existsAllObjects(&reloaded_map3, {1.0, 2.0, 3.0}));
-	reloaded_map3.undoManager().redo();
-	QVERIFY(existsAllObjects(&reloaded_map3, {1.0, 2.0, 3.0, 4.0}));
+	{
+		// 2 redo steps
+		// save and load cycle with same configuration
+		QCOMPARE(map.undoManager().undoRedoLimit(), 2);
+		Map reloaded_map;
+		reloaded_map.undoManager().setUndoRedoLimit(2);
+		QCOMPARE(reloaded_map.undoManager().undoRedoLimit(), 2);
+		
+		QVERIFY(saveAndLoadMap(map, reloaded_map));
+		QCOMPARE(reloaded_map.getNumObjects(), 1);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(!reloaded_map.undoManager().canUndo());
+		QVERIFY(reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 0);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 2);
+		
+		QVERIFY(reloaded_map.undoManager().redo());
+		QCOMPARE(reloaded_map.getNumObjects(), 2);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(reloaded_map.undoManager().canUndo());
+		QVERIFY(reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 1);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 1);
+		
+		QVERIFY(reloaded_map.undoManager().redo());
+		QCOMPARE(reloaded_map.getNumObjects(), 3);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(reloaded_map.undoManager().canUndo());
+		QVERIFY(!reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 2);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 0);
+	}
 	
-	// Save and load cycle with 0 undo steps and 3 redo steps
-	// where number of redo steps in loaded map is larger than max. undo/redo steps,
-	// thus reducing the number of stored redo steps
-	Map reloaded_map4;
-	reloaded_map4.undoManager().setUndoRedoLimit(2);
-	QVERIFY(saveAndLoadMap(map, reloaded_map4));
-	QCOMPARE(reloaded_map4.getNumObjects(), 1);
-	QVERIFY(existsAllObjects(&reloaded_map4, {1.0}));
-	QVERIFY(!reloaded_map4.undoManager().canUndo());
-	QVERIFY(reloaded_map4.undoManager().canRedo());
-	QCOMPARE(reloaded_map4.undoManager().redoStepCount(), 2);
-	reloaded_map4.undoManager().redo();
-	QVERIFY(existsAllObjects(&reloaded_map4, {1.0, 2.0}));
-	reloaded_map4.undoManager().redo();
-	QVERIFY(existsAllObjects(&reloaded_map4, {1.0, 2.0, 3.0}));
+	{
+		// 2 redo steps
+		// save and load cycle into map with undo manager of size 1
+		QCOMPARE(map.undoManager().undoRedoLimit(), 2);
+		Map reloaded_map;
+		reloaded_map.undoManager().setUndoRedoLimit(1);
+		QCOMPARE(reloaded_map.undoManager().undoRedoLimit(), 1);
+		
+		QVERIFY(saveAndLoadMap(map, reloaded_map));
+		QCOMPARE(reloaded_map.getNumObjects(), 1);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(!reloaded_map.undoManager().canUndo());
+		QVERIFY(reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 0);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 1);
+		
+		QVERIFY(reloaded_map.undoManager().redo());
+		QCOMPARE(reloaded_map.getNumObjects(), 2);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(reloaded_map.undoManager().canUndo());
+		QVERIFY(!reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 1);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 0);
+		
+		QVERIFY(!reloaded_map.undoManager().redo());
+		QCOMPARE(reloaded_map.getNumObjects(), 2);
+		QVERIFY(existsObject(reloaded_map, OBJECT_1));
+		QVERIFY(existsObject(reloaded_map, OBJECT_2));
+		QVERIFY(!existsObject(reloaded_map, OBJECT_3));
+		QVERIFY(reloaded_map.undoManager().canUndo());
+		QVERIFY(!reloaded_map.undoManager().canRedo());
+		QCOMPARE(reloaded_map.undoManager().undoStepCount(), 1);
+		QCOMPARE(reloaded_map.undoManager().redoStepCount(), 0);
+	}
 }
 
 /*
